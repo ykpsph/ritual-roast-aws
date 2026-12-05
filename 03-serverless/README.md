@@ -156,7 +156,7 @@ The static site ([`frontend/`](frontend): `index.html`, `recipe_api.js`, `images
 
 ![S3 bucket](docs/images/console/05-s3-bucket.png)
 
-> Before uploading, set the `API_URL` constant at the top of [`frontend/recipe_api.js`](frontend/recipe_api.js) to your API Gateway **invoke URL** (`https://<api-id>.execute-api.eu-west-2.amazonaws.com/prod`).
+> `frontend/recipe_api.js` is a Terraform template: it contains an `${api_url}` placeholder that Terraform replaces with the API invoke URL at deploy time ([section 7](#7-infrastructure-as-code-with-terraform)). When deploying by hand, replace the placeholder with your invoke URL, change `$${` back to `${`, and use a Lambda proxy integration.
 
 ### Step 6 — CloudFront distribution
 
@@ -206,7 +206,7 @@ After building this stack by hand in the console (sections 4–5), I **rebuilt i
 | :--: | :--- | :--: |
 | 0 | S3 remote state bucket (`bootstrap/`) and S3 backend with native locking | ✅ Done |
 | 1 | DynamoDB, least-privilege IAM, 2 Lambda functions, log groups, REST API | ✅ Done |
-| 2 | S3 + CloudFront (OAC) frontend | ⬜ Next |
+| 2 | Private S3 + CloudFront (OAC) frontend, API URL injected at deploy time | ✅ Done |
 | 3 | CloudWatch alarms and dashboard, SNS alerts | ⬜ Planned |
 | 4 | New-recipe notifications (DynamoDB Streams → Lambda → SNS) | ⬜ Planned |
 | 5 | Jenkins pipeline (`plan` → approval → `apply`) | ⬜ Planned |
@@ -216,9 +216,13 @@ After building this stack by hand in the console (sections 4–5), I **rebuilt i
     <td width="50%"><img src="docs/images/terraform/04-phase1-apply-outputs.png" alt="terraform apply"><br><sub><code>terraform apply</code> output with the API invoke URL</sub></td>
     <td width="50%"><img src="docs/images/terraform/07-dynamodb-items.png" alt="DynamoDB items"><br><sub>Data written through the Terraform-built API</sub></td>
   </tr>
+  <tr>
+    <td><img src="docs/images/terraform/13-frontend-files-in-bucket.png" alt="Frontend files"><br><sub>Site files uploaded to the private bucket by Terraform</sub></td>
+    <td><img src="docs/images/terraform/15-gallery-via-cloudfront.png" alt="Gallery via CloudFront"><br><sub>Application served through CloudFront</sub></td>
+  </tr>
 </table>
 
-Highlights: the IAM role is scoped to **one table and two actions** (the console version used a full-access managed policy), the API uses a Lambda **proxy integration** with a CORS `OPTIONS` mock, and the deployment carries a **redeployment trigger**. Full details, design decisions, how to run it, and lessons learned are in the [**Terraform README**](terraform/README.md).
+Highlights: the IAM role is scoped to **one table and two actions** (the console version used a full-access managed policy); the API uses a Lambda **proxy integration** with a CORS `OPTIONS` mock and a **redeployment trigger**; the frontend sits in a **private S3 bucket** that only the CloudFront distribution can read (Origin Access Control); and the API URL is **injected into the site at deploy time** with `templatefile`. Full details, design decisions and usage instructions are in the [**Terraform README**](terraform/README.md).
 
 ---
 
@@ -229,14 +233,14 @@ Highlights: the IAM role is scoped to **one table and two actions** (the console
 ├── README.md
 ├── frontend/
 │   ├── index.html          # static site (HTML + CSS + JS)
-│   ├── recipe_api.js       # calls API Gateway (set API_URL before deploying)
+│   ├── recipe_api.js       # calls API Gateway (Terraform template: ${api_url} injected at deploy time)
 │   └── images/
 ├── backend/
 │   ├── AddRecipe.py        # Lambda: POST → DynamoDB   (table name from TABLE_NAME)
 │   └── GetRecipe.py        # Lambda: GET  ← DynamoDB   (table name from TABLE_NAME)
 ├── terraform/              # Infrastructure as Code (see terraform/README.md)
 │   ├── bootstrap/          # one-time remote-state bucket
-│   └── *.tf                # dynamodb, iam, lambda, api_gateway, outputs, ...
+│   └── *.tf                # dynamodb, iam, lambda, api_gateway, frontend, outputs, ...
 └── docs/images/            # architecture, config tables, console shots, Terraform evidence, results
 ```
 

@@ -8,34 +8,34 @@ resource "aws_api_gateway_rest_api" "this" {
 
 # GET & POST methods on root (/)
 resource "aws_api_gateway_method" "get" {
-    rest_api_id = aws_api_gateway_rest_api.this.id
-    resource_id = aws_api_gateway_rest_api.this.root_resource_id
-    http_method = "GET"
-    authorization = "NONE"
+  rest_api_id   = aws_api_gateway_rest_api.this.id
+  resource_id   = aws_api_gateway_rest_api.this.root_resource_id
+  http_method   = "GET"
+  authorization = "NONE"
 }
 resource "aws_api_gateway_method" "post" {
-    rest_api_id = aws_api_gateway_rest_api.this.id
-    resource_id = aws_api_gateway_rest_api.this.root_resource_id
-    http_method = "POST"
-    authorization = "NONE"
+  rest_api_id   = aws_api_gateway_rest_api.this.id
+  resource_id   = aws_api_gateway_rest_api.this.root_resource_id
+  http_method   = "POST"
+  authorization = "NONE"
 }
 
 # proxy integration for lambda functions
 resource "aws_api_gateway_integration" "get" {
-    rest_api_id = aws_api_gateway_rest_api.this.id
-    resource_id = aws_api_gateway_rest_api.this.root_resource_id
-    http_method = aws_api_gateway_method.get.http_method
-    integration_http_method = "POST"
-    type = "AWS_PROXY"
-    uri = aws_lambda_function.get_recipe.invoke_arn
+  rest_api_id             = aws_api_gateway_rest_api.this.id
+  resource_id             = aws_api_gateway_rest_api.this.root_resource_id
+  http_method             = aws_api_gateway_method.get.http_method
+  integration_http_method = "POST"
+  type                    = "AWS_PROXY"
+  uri                     = aws_lambda_function.get_recipe.invoke_arn
 }
 resource "aws_api_gateway_integration" "post" {
-    rest_api_id = aws_api_gateway_rest_api.this.id
-    resource_id = aws_api_gateway_rest_api.this.root_resource_id
-    http_method = aws_api_gateway_method.post.http_method
-    integration_http_method = "POST"
-    type = "AWS_PROXY"
-    uri = aws_lambda_function.add_recipe.invoke_arn
+  rest_api_id             = aws_api_gateway_rest_api.this.id
+  resource_id             = aws_api_gateway_rest_api.this.root_resource_id
+  http_method             = aws_api_gateway_method.post.http_method
+  integration_http_method = "POST"
+  type                    = "AWS_PROXY"
+  uri                     = aws_lambda_function.add_recipe.invoke_arn
 }
 
 
@@ -47,13 +47,13 @@ resource "aws_api_gateway_method" "options" {
   authorization = "NONE"
 }
 resource "aws_api_gateway_integration" "options" {
-    rest_api_id = aws_api_gateway_rest_api.this.id
-    resource_id = aws_api_gateway_rest_api.this.root_resource_id
-    http_method = "OPTIONS"
-    type = "MOCK"
-    request_templates = {
-        "application/json" = "{\"statusCode\": 200}"
-    }
+  rest_api_id = aws_api_gateway_rest_api.this.id
+  resource_id = aws_api_gateway_rest_api.this.root_resource_id
+  http_method = "OPTIONS"
+  type        = "MOCK"
+  request_templates = {
+    "application/json" = "{\"statusCode\": 200}"
+  }
 }
 resource "aws_api_gateway_method_response" "options_200" {
   rest_api_id = aws_api_gateway_rest_api.this.id
@@ -88,14 +88,14 @@ resource "aws_lambda_permission" "apigw_get" {
   statement_id  = "AllowAPIGatewayInvokeGet"
   action        = "lambda:InvokeFunction"
   function_name = aws_lambda_function.get_recipe.function_name
-  principal = "apigateway.amazonaws.com"
+  principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_api_gateway_rest_api.this.execution_arn}/*/*"
 }
 resource "aws_lambda_permission" "apigw_post" {
   statement_id  = "AllowAPIGatewayInvokePost"
   action        = "lambda:InvokeFunction"
   function_name = aws_lambda_function.add_recipe.function_name
-  principal = "apigateway.amazonaws.com"
+  principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_api_gateway_rest_api.this.execution_arn}/*/*"
 }
 

@@ -92,7 +92,7 @@ After building the three architectures in the console, I'm re-creating them with
 
 | Project | Terraform status | Link |
 | :--- | :--- | :--- |
-| **3 · Serverless** | ✅ Remote state (S3, native locking) · ✅ DynamoDB, least-privilege IAM, Lambda, API Gateway · ⬜ S3 + CloudFront · ⬜ CloudWatch alarms and SNS · ⬜ Jenkins pipeline | [`03-serverless/terraform`](03-serverless/terraform/README.md) |
+| **3 · Serverless** | ✅ Remote state (S3, native locking) · ✅ DynamoDB, least-privilege IAM, Lambda, API Gateway · ✅ Private S3 + CloudFront (OAC) · ⬜ CloudWatch alarms and SNS · ⬜ Jenkins pipeline | [`03-serverless/terraform`](03-serverless/terraform/README.md) |
 | 1 · EC2 3-tier | ⬜ Planned: modules for VPC, ALB, ASG, RDS (then Ansible and Prometheus / Grafana) | — |
 
 ---
@@ -108,7 +108,7 @@ After building the three architectures in the console, I'm re-creating them with
 | **Data** | RDS MySQL (Multi-AZ), DynamoDB data modelling and capacity modes |
 | **Security** | Security-group chaining, IAM roles & instance profiles, Secrets Manager rotation, Session Manager, CloudFront OAC, WAF |
 | **Architecture** | HLD / LLD diagrams, service-selection analysis, 7 Rs migration strategies, cost estimation |
-| **Infrastructure as Code** | Terraform (remote state with S3 locking, resource dependencies, least-privilege IAM, API Gateway deployments) — *in progress* |
+| **Infrastructure as Code** | Terraform (remote state with S3 locking, least-privilege IAM, API Gateway, private S3 + CloudFront with OAC, `templatefile` / `for_each`) — *in progress* |
 | **Application** | Flask REST API, Next.js / React / TypeScript, vanilla JS, boto3 |
 
 ---

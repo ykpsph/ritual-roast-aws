@@ -2,7 +2,7 @@
 
 [← Back to the Project 3 README](../README.md)
 
-This folder rebuilds the [serverless architecture](../README.md) **entirely with Terraform**, written by hand instead of clicking through the console. The goal is a reproducible stack: `terraform apply` creates it, `terraform destroy` removes it, and every resource is described in code.
+This folder defines the [serverless architecture](../README.md) **entirely in Terraform**: remote state, database, IAM, Lambda, API Gateway, and a CloudFront-delivered static frontend. `terraform apply` builds the whole stack and `terraform destroy` removes it.
 
 ![Terraform](https://img.shields.io/badge/Terraform-%E2%89%A5%201.10-7B42BC?logo=terraform&logoColor=white)
 ![AWS provider](https://img.shields.io/badge/AWS%20provider-~%3E%205.0-FF9900?logo=amazonaws&logoColor=white)
@@ -13,36 +13,42 @@ This folder rebuilds the [serverless architecture](../README.md) **entirely with
 | :--: | :--- | :--: |
 | **0** | Remote state: S3 bucket for Terraform state (`bootstrap/`), S3 backend with native locking | ✅ Done |
 | **1** | Core backend: DynamoDB, IAM, 2 Lambda functions, log groups, REST API on API Gateway | ✅ Done |
-| **2** | Frontend: private S3 bucket + CloudFront (Origin Access Control), site files, generated API URL | ⬜ Next |
+| **2** | Frontend: private S3 bucket, CloudFront with Origin Access Control, site upload, API URL injected at deploy time | ✅ Done |
 | **3** | Monitoring: CloudWatch alarms and dashboard, SNS email alerts | ⬜ Planned |
 | **4** | Notification on new recipe: DynamoDB Streams → Lambda → SNS | ⬜ Planned |
 | **5** | CI/CD: Jenkins pipeline running `fmt`, `validate`, `plan`, approval, `apply`, smoke test | ⬜ Planned |
 
-## What Terraform creates (Phase 1)
+## Architecture deployed by Terraform
 
 ```mermaid
 flowchart LR
-  Client(["curl / browser"]) --> API["API Gateway REST API<br/>stage: prod"]
+  User(["Browser"]) --> CF["CloudFront<br/>OAC · HTTPS redirect"]
+  CF --> S3[("Private S3 bucket<br/>static site")]
+  User -- "REST calls" --> API["API Gateway<br/>stage: prod"]
   API -- "POST /" --> ADD["Lambda: add-recipe"]
   API -- "GET /" --> GET["Lambda: get-recipe"]
   ADD --> DDB[("DynamoDB table")]
   GET --> DDB
-  ADD -.-> LOGS1["CloudWatch log group"]
-  GET -.-> LOGS2["CloudWatch log group"]
-  ROLE["IAM role<br/>(least privilege)"] -.-> ADD
+  ROLE["IAM role<br/>least privilege"] -.-> ADD
   ROLE -.-> GET
 ```
 
-| Resource | Name (with defaults) | Notes |
+## Resources
+
+| Layer | Resource | Notes |
 | :--- | :--- | :--- |
-| DynamoDB table | `ritual-roast-serverless-prod-table` | Partition key `id` (string), **on-demand** billing |
-| IAM role | `ritual-roast-serverless-prod-lambda-role` | Trusted by `lambda.amazonaws.com` |
-| IAM policies | Managed `AWSLambdaBasicExecutionRole` + inline policy | Inline policy allows only `dynamodb:PutItem` and `dynamodb:Scan` on **this table's ARN** |
-| Lambda functions | `…-add-recipe`, `…-get-recipe` | Python 3.13, code zipped by Terraform, table name passed as `TABLE_NAME` |
-| Log groups | `/aws/lambda/…-add-recipe`, `/aws/lambda/…-get-recipe` | 7-day retention, created **before** the functions so Terraform owns them |
-| REST API | `…-api` (edge-optimized) | `GET` and `POST` on `/` with **Lambda proxy** integration, `OPTIONS` with a mock integration for CORS |
-| Lambda permissions | one per function | Allow API Gateway to invoke each function |
-| Deployment + stage | `prod` | Deployment has a hash-based **redeployment trigger** |
+| **State** | S3 bucket (`bootstrap/`) | Versioning, AES-256 encryption, all public access blocked |
+| **Data** | DynamoDB table `ritual-roast-serverless-prod-table` | Partition key `id` (string), **on-demand** billing |
+| **Identity** | IAM role `…-lambda-role` | Trusted by `lambda.amazonaws.com`; managed `AWSLambdaBasicExecutionRole` plus an inline policy allowing only `dynamodb:PutItem` and `dynamodb:Scan` on **this table's ARN** |
+| **Compute** | Lambda `…-add-recipe`, `…-get-recipe` | Python 3.13, code zipped by Terraform, table name passed as `TABLE_NAME` |
+| **Logging** | CloudWatch log groups `/aws/lambda/…` | 7-day retention, created before the functions so Terraform owns them |
+| **API** | REST API (edge-optimized), stage `prod` | `GET` and `POST` on `/` with Lambda proxy integration, `OPTIONS` mock for CORS, one Lambda permission per function, hash-based redeployment trigger |
+| **Frontend storage** | S3 bucket `…-frontend-<random>` | Private: all four public-access blocks enabled, `force_destroy` for clean teardown |
+| **CDN** | CloudFront distribution + Origin Access Control | SigV4-signed origin requests, HTTP → HTTPS redirect, `GET`/`HEAD` only, default root object `index.html`, IPv6 enabled |
+| **Access policy** | S3 bucket policy | Allows `s3:GetObject` **only** for the CloudFront service principal, conditioned on this distribution's ARN |
+| **Site content** | `aws_s3_object` uploads | Every file under `frontend/` uploaded with the correct MIME type; `recipe_api.js` rendered from a template with the live API URL |
+
+**Outputs:** `api_invoke_url`, `cloudfront_domain_name`, `dynamodb_table_name`
 
 ## Folder structure
 
@@ -58,7 +64,8 @@ terraform/
 ├── iam.tf               # Lambda execution role and policies
 ├── lambda.tf            # zip packaging, log groups, 2 Lambda functions
 ├── api_gateway.tf       # REST API, methods, integrations, CORS, deployment, stage
-├── outputs.tf           # api_invoke_url, dynamodb_table_name
+├── frontend.tf          # private S3 bucket, CloudFront + OAC, bucket policy, site upload
+├── outputs.tf           # api_invoke_url, cloudfront_domain_name, dynamodb_table_name
 ├── .terraform.lock.hcl  # pinned provider versions (committed on purpose)
 └── bootstrap/           # one-time setup: creates the state bucket (local state)
     ├── main.tf  providers.tf  outputs.tf
@@ -66,30 +73,33 @@ terraform/
 
 ## Design decisions
 
-| Decision | Why |
+| Decision | Rationale |
 | :--- | :--- |
-| **Remote state in S3 with `use_lockfile`** | State is shared and versioned. S3 native locking (Terraform ≥ 1.10) removes the need for a separate DynamoDB lock table |
-| **Separate `bootstrap/` folder with local state** | The state bucket cannot store the state of the code that creates it; this breaks the chicken-and-egg problem |
-| **Bucket hardening** | Versioning, AES-256 encryption and all four public-access blocks enabled on the state bucket |
-| **One naming scheme** (`local.name_prefix`) | Every resource name derives from `project_name` and `environment`, so another environment is a variable change |
-| **`default_tags` on the provider** | Every resource is tagged with `Project` and `Environment` without repeating tags |
-| **Least-privilege IAM** | The console version used `AmazonDynamoDBFullAccess`; here the role can only `PutItem` and `Scan` one table |
-| **Resource references instead of typed values** | The IAM policy uses `aws_dynamodb_table.recipes.arn`, the Lambdas get `aws_dynamodb_table.recipes.name`, so dependencies are explicit and ordering is automatic |
-| **Lambda code zipped with `archive_file`** | `source_code_hash` makes Terraform redeploy the functions only when the Python files change |
-| **Lambda proxy (`AWS_PROXY`) integration** | Fewer resources than the non-proxy setup used in the console version; the Lambda controls status code and headers |
-| **Redeployment trigger on the API deployment** | API Gateway does not redeploy on its own; a hash of the methods and integrations forces a new deployment when they change |
-| **Commit `.terraform.lock.hcl`** | Everyone (and CI) gets the same provider versions |
+| **Remote state in S3 with `use_lockfile`** | Shared, versioned state; S3 native locking (Terraform ≥ 1.10) replaces a separate DynamoDB lock table |
+| **Separate `bootstrap/` folder with local state** | The state bucket cannot hold the state of the code that creates it |
+| **Single naming scheme** (`local.name_prefix`) | Every name derives from `project_name` and `environment`, so a new environment is a variable change |
+| **`default_tags` on the provider** | `Project` and `Environment` tags on every resource without repetition |
+| **Least-privilege IAM** | The role can perform two actions on one table instead of using a full-access managed policy |
+| **Resource references, not typed values** | ARNs, names and URLs flow between resources, so dependencies and creation order are automatic |
+| **`archive_file` + `source_code_hash`** | Lambda functions redeploy only when the Python code changes |
+| **Lambda proxy (`AWS_PROXY`) integration** | Fewer resources than a non-proxy setup; the function controls status code, headers and body |
+| **Redeployment trigger on the API deployment** | API Gateway does not redeploy by itself; hashing the methods and integrations publishes changes to the `prod` stage |
+| **Private bucket + Origin Access Control** | The bucket is never public; only this CloudFront distribution can read it |
+| **`for_each` over `fileset` for site files** | New files in `frontend/` are uploaded automatically; `etag` triggers re-upload when content changes |
+| **`templatefile` for `recipe_api.js`** | The API invoke URL is injected at deploy time, so the frontend never contains a hand-edited endpoint |
+| **Commit `.terraform.lock.hcl`** | Identical provider versions on every machine and in CI |
 
 ### Application changes made for Terraform
 
 | File | Change | Reason |
 | :--- | :--- | :--- |
-| `backend/AddRecipe.py`, `backend/GetRecipe.py` | Table name read from the `TABLE_NAME` environment variable; hard-coded region removed | The same code works for any environment; Lambda provides the region automatically |
-| `backend/GetRecipe.py` | Added `Access-Control-Allow-Origin` to success **and** error responses | With proxy integration, API Gateway no longer adds CORS headers for you |
+| `backend/AddRecipe.py`, `backend/GetRecipe.py` | Table name read from the `TABLE_NAME` environment variable; hard-coded region removed | The same code runs in any environment; Lambda supplies the region |
+| `backend/GetRecipe.py` | `Access-Control-Allow-Origin` header on success and error responses | With proxy integration, CORS headers come from the function |
+| `frontend/recipe_api.js` | Now a **Terraform template**: `${api_url}` is replaced at deploy time, and JavaScript template literals are escaped as `$${…}`; the gallery reads the response array directly | Matches the proxy integration's response and removes manual endpoint editing |
 
-## How to use it
+## Usage
 
-**Prerequisites:** Terraform ≥ 1.10, AWS CLI configured (`aws sts get-caller-identity` works), permission to create the resources above.
+**Prerequisites:** Terraform ≥ 1.10, AWS CLI configured (`aws sts get-caller-identity` succeeds), permissions to create the resources above.
 
 ```bash
 # 0. One time: create the state bucket (local state)
@@ -97,8 +107,8 @@ cd 03-serverless/terraform/bootstrap
 terraform init
 terraform apply                      # note the bucket name in the output
 
-# 1. Point the backend at YOUR bucket
-#    edit backend.tf -> bucket = "<name from the output above>"
+# 1. Point the backend at that bucket
+#    edit ../backend.tf -> bucket = "<name from the output above>"
 
 # 2. Deploy the stack
 cd ..
@@ -107,21 +117,22 @@ terraform fmt -check && terraform validate
 terraform plan
 terraform apply
 
-# 3. Test through the API
+# 3. Use it
+terraform output cloudfront_domain_name     # open this URL in a browser
 API=$(terraform output -raw api_invoke_url)
-curl -X POST "$API" -H "Content-Type: application/json" \
-  -d '{"name":"Tester","email":"test@example.com","recipe_name":"Turkish Coffee","ingredients":"Coffee, water, sugar","description_main":"Rich foamy coffee"}'
-curl "$API"
+curl "$API"                                  # list recipes
 
-# 4. Remove everything (the bootstrap bucket is kept)
+# 4. Tear down (the bootstrap bucket is kept)
 terraform destroy
 ```
 
-> The state bucket is versioned, so deleting it later means removing all object versions first. Always destroy the main stack **before** the bootstrap bucket.
+Changes to files under `frontend/` are deployed with `terraform apply`. CloudFront may serve cached copies of a changed file until its cache expires.
+
+> The state bucket is versioned, so deleting it later requires removing all object versions. Destroy the main stack **before** the bootstrap bucket.
 
 ## Evidence
 
-### Phase 0 — remote state bucket
+### Phase 0 — Remote state
 
 <table>
   <tr>
@@ -131,50 +142,42 @@ terraform destroy
   </tr>
 </table>
 
-### Phase 1 — core backend
+### Phase 1 — Core backend
 
 ![apply outputs](../docs/images/terraform/04-phase1-apply-outputs.png)
 
 <table>
   <tr>
-    <td width="50%"><img src="../docs/images/terraform/05-api-gateway-resources.png" alt="API Gateway"><br><sub>REST API with <code>GET</code>, <code>POST</code> (Lambda) and <code>OPTIONS</code> (mock)</sub></td>
+    <td width="50%"><img src="../docs/images/terraform/05-api-gateway-resources.png" alt="API Gateway"><br><sub>REST API: <code>GET</code> and <code>POST</code> (Lambda), <code>OPTIONS</code> (mock)</sub></td>
     <td width="50%"><img src="../docs/images/terraform/06-dynamodb-table.png" alt="DynamoDB"><br><sub>On-demand DynamoDB table, partition key <code>id</code></sub></td>
   </tr>
 </table>
 
-**Data written through the API** shows up in DynamoDB:
-
-![DynamoDB items](../docs/images/terraform/07-dynamodb-items.png)
-
-**`curl` against the invoke URL** (GET returns the stored recipes):
-
-![curl](../docs/images/terraform/08-curl-get-recipes.png)
-
-**POST and GET from the terminal, and the matching Lambda log events** in CloudWatch:
+Requests to the invoke URL and the matching Lambda log events:
 
 ![curl post and get](../docs/images/terraform/10-curl-post-and-get.png)
 ![Lambda log events](../docs/images/terraform/11-lambda-log-events.png)
 
-**Log groups created and owned by Terraform:**
+<table>
+  <tr>
+    <td width="50%"><img src="../docs/images/terraform/07-dynamodb-items.png" alt="DynamoDB items"><br><sub>Items written through the API</sub></td>
+    <td width="50%"><img src="../docs/images/terraform/09-cloudwatch-log-groups.png" alt="Log groups"><br><sub>Log groups owned by Terraform</sub></td>
+  </tr>
+</table>
 
-![Log groups](../docs/images/terraform/09-cloudwatch-log-groups.png)
+### Phase 2 — Frontend on S3 + CloudFront
 
-## Findings and lessons
+<table>
+  <tr>
+    <td width="50%"><img src="../docs/images/terraform/12-frontend-bucket.png" alt="Frontend bucket"><br><sub>Private frontend bucket next to the state bucket</sub></td>
+    <td width="50%"><img src="../docs/images/terraform/13-frontend-files-in-bucket.png" alt="Files in bucket"><br><sub>Site files uploaded by Terraform</sub></td>
+  </tr>
+  <tr>
+    <td><img src="../docs/images/terraform/14-recipe-submitted-via-cloudfront.png" alt="Recipe submitted"><br><sub>Recipe submitted from the CloudFront URL</sub></td>
+    <td><img src="../docs/images/terraform/15-gallery-via-cloudfront.png" alt="Gallery"><br><sub>Gallery rendered from the API response</sub></td>
+  </tr>
+</table>
 
-- **The API accepts an empty POST.** One of the three items in the table has every field `null` (see the DynamoDB and `curl` output above), which looks like a request sent without a body. `AddRecipe` does not validate its input. Next step: reject missing required fields with a `400` response.
-- **The frontend still expects the old response shape.** `frontend/recipe_api.js` does `JSON.parse(data.body)`, which matched the console-built non-proxy API. With the proxy integration used here the response body is the recipe list itself, so this is the first thing to fix in Phase 2.
-- **API Gateway needs an explicit redeployment trigger.** Without it, changing a method would update the resource but not the live stage.
-- **Terraform ordering is dependency-driven.** Referencing `aws_dynamodb_table.recipes.arn` and the log groups (`depends_on`) removed any need to think about creation order.
+End-to-end: the submission arrives in DynamoDB.
 
-## Next
-
-1. **Phase 2:** S3 + CloudFront with Origin Access Control, upload the site, render the API URL into the frontend with `templatefile`, and fix the response parsing.
-2. **Phase 3–4:** CloudWatch alarms and dashboard, SNS alerts, and an email on every new recipe via DynamoDB Streams.
-3. **Phase 5:** Jenkins pipeline for `plan` / approval / `apply`.
-
-## Possible improvements
-
-- Add input validation to `AddRecipe` and use `datetime.now(timezone.utc)` (`utcnow()` is deprecated).
-- Declare the `random` provider explicitly in `bootstrap/providers.tf`, and consider aligning the AWS provider major version between `bootstrap/` (6.x) and the main folder (5.x).
-- Split repeated API Gateway blocks into a small module or `for_each` once more routes are added.
-- Move the state bucket name into a backend config file or `-backend-config` so `backend.tf` contains no environment-specific values.
+![DynamoDB after CloudFront test](../docs/images/terraform/16-dynamodb-items-after-cloudfront.png)
