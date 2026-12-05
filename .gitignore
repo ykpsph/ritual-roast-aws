@@ -20,3 +20,14 @@ npm-debug.log*
 .env.*
 *.pem
 *.key
+
+# Terraform
+.terraform/
+*.tfstate*
+*.tfvars
+
+# Terraform extras
+*.tfplan
+crash.log
+override.tf
+override.tf.json

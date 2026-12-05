@@ -7,6 +7,7 @@
 ![AWS](https://img.shields.io/badge/AWS-S3%20%7C%20CloudFront%20%7C%20API%20Gateway%20%7C%20Lambda%20%7C%20DynamoDB-FF9900?logo=amazonaws&logoColor=white)
 ![Python](https://img.shields.io/badge/Lambda-Python%203.13-3776AB?logo=python&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/Frontend-HTML%20%7C%20CSS%20%7C%20JS-F7DF1E?logo=javascript&logoColor=black)
+![Terraform](https://img.shields.io/badge/IaC-Terraform-7B42BC?logo=terraform&logoColor=white)
 
 ---
 
@@ -197,7 +198,31 @@ The static site ([`frontend/`](frontend): `index.html`, `recipe_api.js`, `images
 
 ---
 
-## 7. Folder structure
+## 7. Infrastructure as Code with Terraform
+
+After building this stack by hand in the console (sections 4–5), I **rebuilt it from scratch in Terraform**, writing every file myself. The code lives in [`terraform/`](terraform) and is built in phases so each one can be applied, tested and destroyed on its own.
+
+| Phase | Scope | Status |
+| :--: | :--- | :--: |
+| 0 | S3 remote state bucket (`bootstrap/`) and S3 backend with native locking | ✅ Done |
+| 1 | DynamoDB, least-privilege IAM, 2 Lambda functions, log groups, REST API | ✅ Done |
+| 2 | S3 + CloudFront (OAC) frontend | ⬜ Next |
+| 3 | CloudWatch alarms and dashboard, SNS alerts | ⬜ Planned |
+| 4 | New-recipe notifications (DynamoDB Streams → Lambda → SNS) | ⬜ Planned |
+| 5 | Jenkins pipeline (`plan` → approval → `apply`) | ⬜ Planned |
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/terraform/04-phase1-apply-outputs.png" alt="terraform apply"><br><sub><code>terraform apply</code> output with the API invoke URL</sub></td>
+    <td width="50%"><img src="docs/images/terraform/07-dynamodb-items.png" alt="DynamoDB items"><br><sub>Data written through the Terraform-built API</sub></td>
+  </tr>
+</table>
+
+Highlights: the IAM role is scoped to **one table and two actions** (the console version used a full-access managed policy), the API uses a Lambda **proxy integration** with a CORS `OPTIONS` mock, and the deployment carries a **redeployment trigger**. Full details, design decisions, how to run it, and lessons learned are in the [**Terraform README**](terraform/README.md).
+
+---
+
+## 8. Folder structure
 
 ```text
 03-serverless/
@@ -207,11 +232,15 @@ The static site ([`frontend/`](frontend): `index.html`, `recipe_api.js`, `images
 │   ├── recipe_api.js       # calls API Gateway (set API_URL before deploying)
 │   └── images/
 ├── backend/
-│   ├── AddRecipe.py        # Lambda: POST → DynamoDB
-│   └── GetRecipe.py        # Lambda: GET  ← DynamoDB
-└── docs/images/            # architecture, config tables, console shots, results
+│   ├── AddRecipe.py        # Lambda: POST → DynamoDB   (table name from TABLE_NAME)
+│   └── GetRecipe.py        # Lambda: GET  ← DynamoDB   (table name from TABLE_NAME)
+├── terraform/              # Infrastructure as Code (see terraform/README.md)
+│   ├── bootstrap/          # one-time remote-state bucket
+│   └── *.tf                # dynamodb, iam, lambda, api_gateway, outputs, ...
+└── docs/images/            # architecture, config tables, console shots, Terraform evidence, results
 ```
 
-## 8. Clean-up
+## 9. Clean-up
 
-Delete resources in reverse order of creation: CloudFront distribution (disable first) → S3 bucket → API Gateway → Lambda functions → DynamoDB table → IAM role.
+- **Console-built version:** delete in reverse order of creation: CloudFront distribution (disable first) → S3 bucket → API Gateway → Lambda functions → DynamoDB table → IAM role.
+- **Terraform-built version:** run `terraform destroy` in [`terraform/`](terraform). Keep the bootstrap state bucket until the main stack is destroyed.

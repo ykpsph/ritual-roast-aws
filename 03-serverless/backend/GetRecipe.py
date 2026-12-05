@@ -1,8 +1,9 @@
 import boto3
 import json
+import os
 
-dynamodb = boto3.resource("dynamodb", region_name="eu-west-2")
-table = dynamodb.Table("recipes")
+dynamodb = boto3.resource("dynamodb")
+table = dynamodb.Table(os.environ["TABLE_NAME"])
 
 def lambda_handler(event, context):
     try:
@@ -23,11 +24,12 @@ def lambda_handler(event, context):
 
         return {
             "statusCode": 200,
-            "headers": {"Content-Type": "application/json"},
+            "headers": {"Access-Control-Allow-Origin": "*", "Content-Type": "application/json"},
             "body": json.dumps(recipes)
         }
     except Exception as e:
         return {
             "statusCode": 500,
+            "headers": {"Access-Control-Allow-Origin": "*", "Content-Type": "application/json"},
             "body": json.dumps({"error": str(e)})
         }

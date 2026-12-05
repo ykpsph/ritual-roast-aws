@@ -2,10 +2,11 @@ import json
 import uuid
 import boto3
 from datetime import datetime
+import os
 
 # Initialize DynamoDB
-dynamodb = boto3.resource("dynamodb",  region_name="eu-west-2")
-table = dynamodb.Table("recipes")  # <-- Replace "Recipes" with your table name
+dynamodb = boto3.resource("dynamodb")
+table = dynamodb.Table(os.environ["TABLE_NAME"])  
 
 def lambda_handler(event, context):
     try:

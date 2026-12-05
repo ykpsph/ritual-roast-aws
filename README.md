@@ -8,6 +8,7 @@
 ![Serverless](https://img.shields.io/badge/Serverless-Lambda%20%7C%20API%20Gateway%20%7C%20DynamoDB-FF9900?logo=awslambda&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-Flask-3776AB?logo=python&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-15-000000?logo=nextdotjs&logoColor=white)
+![Terraform](https://img.shields.io/badge/IaC-Terraform-7B42BC?logo=terraform&logoColor=white)
 
 ---
 
@@ -53,7 +54,7 @@ flowchart TB
 | :--: | :--- | :--- | :--- |
 | **1** | **Traditional 3-tier on EC2** | Custom multi-AZ VPC, ALB, Auto Scaling Group, Multi-AZ RDS, Secrets Manager rotation, layered security groups | [📂 Open →](01-three-tier-ec2/README.md) |
 | **2** | **Containerized on ECS Fargate** | Docker, ECR, ECS services & task definitions, path-based ALB routing, independent frontend / backend scaling | [📂 Open →](02-containerized-ecs-fargate/README.md) |
-| **3** | **Serverless** | S3 + CloudFront (OAC, WAF), API Gateway, Lambda, DynamoDB — no VPC, no servers | [📂 Open →](03-serverless/README.md) |
+| **3** | **Serverless** | S3 + CloudFront (OAC, WAF), API Gateway, Lambda, DynamoDB — no VPC, no servers. Also rebuilt with **Terraform** (in progress) | [📂 Open →](03-serverless/README.md) |
 
 ---
 
@@ -85,6 +86,17 @@ flowchart TB
 
 ---
 
+## Infrastructure as Code — in progress
+
+After building the three architectures in the console, I'm re-creating them with **Terraform**, written by hand and applied in small phases. The serverless project is first.
+
+| Project | Terraform status | Link |
+| :--- | :--- | :--- |
+| **3 · Serverless** | ✅ Remote state (S3, native locking) · ✅ DynamoDB, least-privilege IAM, Lambda, API Gateway · ⬜ S3 + CloudFront · ⬜ CloudWatch alarms and SNS · ⬜ Jenkins pipeline | [`03-serverless/terraform`](03-serverless/terraform/README.md) |
+| 1 · EC2 3-tier | ⬜ Planned: modules for VPC, ALB, ASG, RDS (then Ansible and Prometheus / Grafana) | — |
+
+---
+
 ## Skills demonstrated
 
 | Area | What's covered |
@@ -96,6 +108,7 @@ flowchart TB
 | **Data** | RDS MySQL (Multi-AZ), DynamoDB data modelling and capacity modes |
 | **Security** | Security-group chaining, IAM roles & instance profiles, Secrets Manager rotation, Session Manager, CloudFront OAC, WAF |
 | **Architecture** | HLD / LLD diagrams, service-selection analysis, 7 Rs migration strategies, cost estimation |
+| **Infrastructure as Code** | Terraform (remote state with S3 locking, resource dependencies, least-privilege IAM, API Gateway deployments) — *in progress* |
 | **Application** | Flask REST API, Next.js / React / TypeScript, vanilla JS, boto3 |
 
 ---
@@ -121,7 +134,8 @@ flowchart TB
     ├── README.md
     ├── frontend/                          static site (HTML / CSS / JS)
     ├── backend/                           Lambda functions (Python)
-    └── docs/                              architecture, configuration, screenshots
+    ├── terraform/                         Infrastructure as Code (state bootstrap + stack)
+    └── docs/                              architecture, configuration, Terraform evidence, screenshots
 ```
 
 Every project follows the same layout, and each `docs/images/` folder is organised as:
