@@ -1,0 +1,2 @@
+# Email that receives alarm and submission notifications
+alert_email = "your-email@example.com"

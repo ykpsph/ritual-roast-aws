@@ -2,7 +2,7 @@
 
 [← Back to the Project 3 README](../README.md)
 
-This folder defines the [serverless architecture](../README.md) **entirely in Terraform**: remote state, database, IAM, Lambda, API Gateway, and a CloudFront-delivered static frontend. `terraform apply` builds the whole stack and `terraform destroy` removes it.
+This folder defines the [serverless architecture](../README.md) **entirely in Terraform**: remote state, database, IAM, Lambda, API Gateway, a CloudFront-delivered frontend, CloudWatch monitoring with SNS alerting, and an event-driven notification for every new recipe. `terraform apply` builds the whole stack and `terraform destroy` removes it.
 
 ![Terraform](https://img.shields.io/badge/Terraform-%E2%89%A5%201.10-7B42BC?logo=terraform&logoColor=white)
 ![AWS provider](https://img.shields.io/badge/AWS%20provider-~%3E%205.0-FF9900?logo=amazonaws&logoColor=white)
@@ -14,8 +14,8 @@ This folder defines the [serverless architecture](../README.md) **entirely in Te
 | **0** | Remote state: S3 bucket for Terraform state (`bootstrap/`), S3 backend with native locking | ✅ Done |
 | **1** | Core backend: DynamoDB, IAM, 2 Lambda functions, log groups, REST API on API Gateway | ✅ Done |
 | **2** | Frontend: private S3 bucket, CloudFront with Origin Access Control, site upload, API URL injected at deploy time | ✅ Done |
-| **3** | Monitoring: CloudWatch alarms and dashboard, SNS email alerts | ⬜ Planned |
-| **4** | Notification on new recipe: DynamoDB Streams → Lambda → SNS | ⬜ Planned |
+| **3** | Monitoring: 7 CloudWatch alarms, CloudWatch dashboard, SNS email alerts | ✅ Done |
+| **4** | Event-driven notification: DynamoDB Streams → Lambda → SNS email for every new recipe | ✅ Done |
 | **5** | CI/CD: Jenkins pipeline running `fmt`, `validate`, `plan`, approval, `apply`, smoke test | ⬜ Planned |
 
 ## Architecture deployed by Terraform
@@ -27,10 +27,18 @@ flowchart LR
   User -- "REST calls" --> API["API Gateway<br/>stage: prod"]
   API -- "POST /" --> ADD["Lambda: add-recipe"]
   API -- "GET /" --> GET["Lambda: get-recipe"]
-  ADD --> DDB[("DynamoDB table")]
+  ADD --> DDB[("DynamoDB table<br/>stream: NEW_IMAGE")]
   GET --> DDB
-  ROLE["IAM role<br/>least privilege"] -.-> ADD
-  ROLE -.-> GET
+  DDB -- "INSERT events" --> NOTIFY["Lambda: notify-recipe"]
+  NOTIFY --> SUB["SNS: submissions"]
+  SUB --> MAIL1(["Email: new recipe"])
+  CW["CloudWatch<br/>7 alarms + dashboard"] --> ALERTS["SNS: alerts"]
+  ALERTS --> MAIL2(["Email: alarm / recovery"])
+  API -.-> CW
+  ADD -.-> CW
+  GET -.-> CW
+  NOTIFY -.-> CW
+  DDB -.-> CW
 ```
 
 ## Resources
@@ -38,36 +46,59 @@ flowchart LR
 | Layer | Resource | Notes |
 | :--- | :--- | :--- |
 | **State** | S3 bucket (`bootstrap/`) | Versioning, AES-256 encryption, all public access blocked |
-| **Data** | DynamoDB table `ritual-roast-serverless-prod-table` | Partition key `id` (string), **on-demand** billing |
+| **Data** | DynamoDB table `ritual-roast-serverless-prod-table` | Partition key `id` (string), **on-demand** billing, **stream enabled** (`NEW_IMAGE`) |
 | **Identity** | IAM role `…-lambda-role` | Trusted by `lambda.amazonaws.com`; managed `AWSLambdaBasicExecutionRole` plus an inline policy allowing only `dynamodb:PutItem` and `dynamodb:Scan` on **this table's ARN** |
-| **Compute** | Lambda `…-add-recipe`, `…-get-recipe` | Python 3.13, code zipped by Terraform, table name passed as `TABLE_NAME` |
-| **Logging** | CloudWatch log groups `/aws/lambda/…` | 7-day retention, created before the functions so Terraform owns them |
+| **Identity** | IAM role `…-notify-lambda-role` | Separate role for the notifier: logging, read access to **this table's stream** only, and `sns:Publish` on **the submissions topic** only |
+| **Compute** | Lambda `…-add-recipe`, `…-get-recipe`, `…-notify-recipe` | Python 3.13, code zipped by Terraform; table name and topic ARN passed as environment variables |
+| **Event source** | Lambda event source mapping | DynamoDB stream → `notify-recipe`, batch size 10, starting at `LATEST` |
+| **Logging** | CloudWatch log groups `/aws/lambda/…` (×3) | 7-day retention, created before the functions so Terraform owns them |
 | **API** | REST API (edge-optimized), stage `prod` | `GET` and `POST` on `/` with Lambda proxy integration, `OPTIONS` mock for CORS, one Lambda permission per function, hash-based redeployment trigger |
 | **Frontend storage** | S3 bucket `…-frontend-<random>` | Private: all four public-access blocks enabled, `force_destroy` for clean teardown |
 | **CDN** | CloudFront distribution + Origin Access Control | SigV4-signed origin requests, HTTP → HTTPS redirect, `GET`/`HEAD` only, default root object `index.html`, IPv6 enabled |
 | **Access policy** | S3 bucket policy | Allows `s3:GetObject` **only** for the CloudFront service principal, conditioned on this distribution's ARN |
 | **Site content** | `aws_s3_object` uploads | Every file under `frontend/` uploaded with the correct MIME type; `recipe_api.js` rendered from a template with the live API URL |
+| **Alerting** | SNS topic `…-alerts` + email subscription | Receives every alarm transition (`ALARM` and `OK`) |
+| **Notifications** | SNS topic `…-submissions` + email subscription | Receives one message per new recipe |
+| **Monitoring** | 7 CloudWatch alarms, 1 dashboard | See below |
 
 **Outputs:** `api_invoke_url`, `cloudfront_domain_name`, `dynamodb_table_name`
+
+### Alarms and dashboard
+
+All alarms evaluate 60-second periods, notify the alerts topic on both `ALARM` and `OK`, and treat missing data as *not breaching* so idle periods do not raise false alarms.
+
+| Alarm | Metric | Condition |
+| :--- | :--- | :--- |
+| `…-add-recipe-errors` | `AWS/Lambda` · `Errors` | Sum > 0 |
+| `…-get-recipe-errors` | `AWS/Lambda` · `Errors` | Sum > 0 |
+| `…-notify-recipe-errors` | `AWS/Lambda` · `Errors` | Sum > 0 |
+| `…-api-5xx-errors` | `AWS/ApiGateway` · `5XXError` | Sum > 0 |
+| `…-api-high-latency` | `AWS/ApiGateway` · `Latency` | p95 > 2000 ms |
+| `…-dynamodb-system-errors` | `AWS/DynamoDB` · `SystemErrors` | Sum > 0 |
+| `…-dynamodb-throttled-requests` | `AWS/DynamoDB` · `ThrottledRequests` | Sum > 0 |
+
+The `…-dashboard` CloudWatch dashboard, defined as code with `jsonencode`, contains four widgets: API Gateway requests and 4XX/5XX errors, API latency (average and p95), Lambda invocations and errors, and DynamoDB capacity, system errors and throttling.
 
 ## Folder structure
 
 ```text
 terraform/
 ├── README.md
-├── versions.tf          # Terraform and provider version constraints (aws, archive)
-├── providers.tf         # AWS provider, region, default tags
-├── backend.tf           # S3 remote state with native locking
-├── variables.tf         # aws_region, project_name, environment
-├── locals.tf            # name_prefix = "<project>-<environment>"
-├── dynamodb.tf          # recipes table
-├── iam.tf               # Lambda execution role and policies
-├── lambda.tf            # zip packaging, log groups, 2 Lambda functions
-├── api_gateway.tf       # REST API, methods, integrations, CORS, deployment, stage
-├── frontend.tf          # private S3 bucket, CloudFront + OAC, bucket policy, site upload
-├── outputs.tf           # api_invoke_url, cloudfront_domain_name, dynamodb_table_name
-├── .terraform.lock.hcl  # pinned provider versions (committed on purpose)
-└── bootstrap/           # one-time setup: creates the state bucket (local state)
+├── versions.tf               # Terraform and provider version constraints (aws, archive)
+├── providers.tf              # AWS provider, region, default tags
+├── backend.tf                # S3 remote state with native locking
+├── variables.tf              # aws_region, project_name, environment, alert_email
+├── locals.tf                 # name_prefix = "<project>-<environment>"
+├── dynamodb.tf               # recipes table with stream
+├── iam.tf                    # execution roles and policies (API functions, notifier)
+├── lambda.tf                 # zip packaging, log groups, 3 Lambda functions, stream mapping
+├── api_gateway.tf            # REST API, methods, integrations, CORS, deployment, stage
+├── frontend.tf               # private S3 bucket, CloudFront + OAC, bucket policy, site upload
+├── monitoring.tf             # SNS topics and subscriptions, alarms, dashboard
+├── outputs.tf                # api_invoke_url, cloudfront_domain_name, dynamodb_table_name
+├── terraform.tfvars.example  # template for the git-ignored terraform.tfvars
+├── .terraform.lock.hcl       # pinned provider versions (committed on purpose)
+└── bootstrap/                # one-time setup: creates the state bucket (local state)
     ├── main.tf  providers.tf  outputs.tf
 ```
 
@@ -79,7 +110,7 @@ terraform/
 | **Separate `bootstrap/` folder with local state** | The state bucket cannot hold the state of the code that creates it |
 | **Single naming scheme** (`local.name_prefix`) | Every name derives from `project_name` and `environment`, so a new environment is a variable change |
 | **`default_tags` on the provider** | `Project` and `Environment` tags on every resource without repetition |
-| **Least-privilege IAM** | The role can perform two actions on one table instead of using a full-access managed policy |
+| **Least-privilege IAM, one role per concern** | The API functions can perform two actions on one table; the notifier can only read one stream and publish to one topic |
 | **Resource references, not typed values** | ARNs, names and URLs flow between resources, so dependencies and creation order are automatic |
 | **`archive_file` + `source_code_hash`** | Lambda functions redeploy only when the Python code changes |
 | **Lambda proxy (`AWS_PROXY`) integration** | Fewer resources than a non-proxy setup; the function controls status code, headers and body |
@@ -87,6 +118,11 @@ terraform/
 | **Private bucket + Origin Access Control** | The bucket is never public; only this CloudFront distribution can read it |
 | **`for_each` over `fileset` for site files** | New files in `frontend/` are uploaded automatically; `etag` triggers re-upload when content changes |
 | **`templatefile` for `recipe_api.js`** | The API invoke URL is injected at deploy time, so the frontend never contains a hand-edited endpoint |
+| **Event-driven notification via DynamoDB Streams** | The write path (`AddRecipe`) is unchanged and has no knowledge of notifications; new consumers can subscribe to the same stream |
+| **Separate SNS topics for alerts and business events** | Operational alarms and "new recipe" messages can be routed to different audiences independently |
+| **Notifications contain no personal data** | The message carries the recipe name and submitter name only; the submitter's email address is never forwarded |
+| **`ok_actions` on every alarm** | Recovery is announced as well as failure, which closes the incident loop |
+| **Alarm email supplied as a variable** | `alert_email` is set in a git-ignored `terraform.tfvars`, so no address is committed |
 | **Commit `.terraform.lock.hcl`** | Identical provider versions on every machine and in CI |
 
 ### Application changes made for Terraform
@@ -95,11 +131,12 @@ terraform/
 | :--- | :--- | :--- |
 | `backend/AddRecipe.py`, `backend/GetRecipe.py` | Table name read from the `TABLE_NAME` environment variable; hard-coded region removed | The same code runs in any environment; Lambda supplies the region |
 | `backend/GetRecipe.py` | `Access-Control-Allow-Origin` header on success and error responses | With proxy integration, CORS headers come from the function |
+| `backend/NotifyRecipe.py` | **New.** Processes DynamoDB stream records, handles `INSERT` events only, and publishes a message to the submissions topic (`SUBMISSIONS_TOPIC_ARN`) | Notification logic lives in its own function, decoupled from the API |
 | `frontend/recipe_api.js` | Now a **Terraform template**: `${api_url}` is replaced at deploy time, and JavaScript template literals are escaped as `$${…}`; the gallery reads the response array directly | Matches the proxy integration's response and removes manual endpoint editing |
 
 ## Usage
 
-**Prerequisites:** Terraform ≥ 1.10, AWS CLI configured (`aws sts get-caller-identity` succeeds), permissions to create the resources above.
+**Prerequisites:** Terraform ≥ 1.10, AWS CLI configured (`aws sts get-caller-identity` succeeds), permissions to create the resources above, and an email address that can receive SNS messages.
 
 ```bash
 # 0. One time: create the state bucket (local state)
@@ -110,19 +147,23 @@ terraform apply                      # note the bucket name in the output
 # 1. Point the backend at that bucket
 #    edit ../backend.tf -> bucket = "<name from the output above>"
 
-# 2. Deploy the stack
+# 2. Provide the alert email
 cd ..
+cp terraform.tfvars.example terraform.tfvars    # then set alert_email
+
+# 3. Deploy the stack
 terraform init
 terraform fmt -check && terraform validate
 terraform plan
 terraform apply
+#    Confirm the two SNS subscription emails (alerts and submissions) that arrive after apply.
 
-# 3. Use it
-terraform output cloudfront_domain_name     # open this URL in a browser
+# 4. Use it
+terraform output cloudfront_domain_name     # open this URL, submit a recipe
 API=$(terraform output -raw api_invoke_url)
 curl "$API"                                  # list recipes
 
-# 4. Tear down (the bootstrap bucket is kept)
+# 5. Tear down (the bootstrap bucket is kept)
 terraform destroy
 ```
 
@@ -181,3 +222,34 @@ Requests to the invoke URL and the matching Lambda log events:
 End-to-end: the submission arrives in DynamoDB.
 
 ![DynamoDB after CloudFront test](../docs/images/terraform/16-dynamodb-items-after-cloudfront.png)
+
+### Phase 3 — Monitoring and alerting
+
+<table>
+  <tr>
+    <td width="50%"><img src="../docs/images/terraform/19-cloudwatch-alarms-list.png" alt="Alarms"><br><sub>Alarms created by Terraform, actions enabled</sub></td>
+    <td width="50%"><img src="../docs/images/terraform/17-alerts-subscription-confirmation.png" alt="Subscription confirmation"><br><sub>SNS alerts topic: email subscription confirmation</sub></td>
+  </tr>
+</table>
+
+![Alarms overview](../docs/images/terraform/18-cloudwatch-alarms-overview.png)
+
+**Alarm path verified end to end.** Pointing a function at a non-existent DynamoDB table raised the API Gateway 5XX alarm (`OK → ALARM`) and sent the alert email; restoring the correct table returned the alarm to `OK` and sent the recovery email.
+
+<table>
+  <tr>
+    <td width="50%"><img src="../docs/images/terraform/20-alarm-email-in-alarm.png" alt="Alarm email"><br><sub><code>ALARM</code> notification</sub></td>
+    <td width="50%"><img src="../docs/images/terraform/21-alarm-email-recovered.png" alt="Recovery email"><br><sub><code>OK</code> recovery notification</sub></td>
+  </tr>
+</table>
+
+### Phase 4 — New-recipe notification (DynamoDB Streams → Lambda → SNS)
+
+<table>
+  <tr>
+    <td width="50%"><img src="../docs/images/terraform/22-submissions-subscription-confirmation.png" alt="Submissions subscription"><br><sub>SNS submissions topic: subscription confirmation</sub></td>
+    <td width="50%"><img src="../docs/images/terraform/23-new-recipe-email.png" alt="New recipe email"><br><sub>Notification email for a new recipe</sub></td>
+  </tr>
+</table>
+
+![Stream test item](../docs/images/terraform/24-stream-test-item.png)

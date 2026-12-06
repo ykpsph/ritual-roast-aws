@@ -86,13 +86,13 @@ flowchart TB
 
 ---
 
-## Infrastructure as Code — in progress
+## Infrastructure as Code (Terraform)
 
-After building the three architectures in the console, I'm re-creating them with **Terraform**, written by hand and applied in small phases. The serverless project is first.
+The architectures are also defined as code with **Terraform**, delivered in phases that can each be applied and destroyed independently. The serverless stack is complete through monitoring and event-driven notifications; a CI/CD pipeline is the remaining phase.
 
 | Project | Terraform status | Link |
 | :--- | :--- | :--- |
-| **3 · Serverless** | ✅ Remote state (S3, native locking) · ✅ DynamoDB, least-privilege IAM, Lambda, API Gateway · ✅ Private S3 + CloudFront (OAC) · ⬜ CloudWatch alarms and SNS · ⬜ Jenkins pipeline | [`03-serverless/terraform`](03-serverless/terraform/README.md) |
+| **3 · Serverless** | ✅ Remote state (S3, native locking) · ✅ DynamoDB, least-privilege IAM, Lambda, API Gateway · ✅ Private S3 + CloudFront (OAC) · ✅ CloudWatch alarms, dashboard and SNS alerts · ✅ Event-driven notifications (DynamoDB Streams → Lambda → SNS) · ⬜ Jenkins pipeline | [`03-serverless/terraform`](03-serverless/terraform/README.md) |
 | 1 · EC2 3-tier | ⬜ Planned: modules for VPC, ALB, ASG, RDS (then Ansible and Prometheus / Grafana) | — |
 
 ---
@@ -108,7 +108,7 @@ After building the three architectures in the console, I'm re-creating them with
 | **Data** | RDS MySQL (Multi-AZ), DynamoDB data modelling and capacity modes |
 | **Security** | Security-group chaining, IAM roles & instance profiles, Secrets Manager rotation, Session Manager, CloudFront OAC, WAF |
 | **Architecture** | HLD / LLD diagrams, service-selection analysis, 7 Rs migration strategies, cost estimation |
-| **Infrastructure as Code** | Terraform (remote state with S3 locking, least-privilege IAM, API Gateway, private S3 + CloudFront with OAC, `templatefile` / `for_each`) — *in progress* |
+| **Infrastructure as Code** | Terraform (remote state with S3 locking, least-privilege IAM, API Gateway, private S3 + CloudFront with OAC, `templatefile` / `for_each`, CloudWatch alarms and dashboards, DynamoDB Streams) |
 | **Application** | Flask REST API, Next.js / React / TypeScript, vanilla JS, boto3 |
 
 ---
@@ -152,7 +152,7 @@ Every project follows the same layout, and each `docs/images/` folder is organis
 ## Notes on running this yourself
 
 - All projects target the **London (`eu-west-2`)** region; change the region in the code if you deploy elsewhere.
-- These are learning projects. **Running them creates billable resources** (NAT Gateways, RDS, load balancers and Fargate tasks cost money while idle). Follow the *Clean-up* section at the end of each project README.
+- These are hands-on reference deployments. **Running them creates billable resources** (NAT Gateways, RDS, load balancers and Fargate tasks cost money while idle). Follow the *Clean-up* section at the end of each project README.
 - **No secrets are stored in this repository.** Database credentials live in AWS Secrets Manager, and AWS account identifiers in the screenshots have been masked. Placeholders such as `<account-id>` and `<api-id>` must be replaced with your own values.
 
 

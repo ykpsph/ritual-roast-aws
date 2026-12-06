@@ -49,7 +49,7 @@ resource "aws_api_gateway_method" "options" {
 resource "aws_api_gateway_integration" "options" {
   rest_api_id = aws_api_gateway_rest_api.this.id
   resource_id = aws_api_gateway_rest_api.this.root_resource_id
-  http_method = "OPTIONS"
+  http_method = aws_api_gateway_method.options.http_method
   type        = "MOCK"
   request_templates = {
     "application/json" = "{\"statusCode\": 200}"

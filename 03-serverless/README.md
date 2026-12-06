@@ -207,8 +207,8 @@ After building this stack by hand in the console (sections 4–5), I **rebuilt i
 | 0 | S3 remote state bucket (`bootstrap/`) and S3 backend with native locking | ✅ Done |
 | 1 | DynamoDB, least-privilege IAM, 2 Lambda functions, log groups, REST API | ✅ Done |
 | 2 | Private S3 + CloudFront (OAC) frontend, API URL injected at deploy time | ✅ Done |
-| 3 | CloudWatch alarms and dashboard, SNS alerts | ⬜ Planned |
-| 4 | New-recipe notifications (DynamoDB Streams → Lambda → SNS) | ⬜ Planned |
+| 3 | 7 CloudWatch alarms, dashboard, SNS email alerts | ✅ Done |
+| 4 | New-recipe notifications (DynamoDB Streams → Lambda → SNS) | ✅ Done |
 | 5 | Jenkins pipeline (`plan` → approval → `apply`) | ⬜ Planned |
 
 <table>
@@ -220,9 +220,13 @@ After building this stack by hand in the console (sections 4–5), I **rebuilt i
     <td><img src="docs/images/terraform/13-frontend-files-in-bucket.png" alt="Frontend files"><br><sub>Site files uploaded to the private bucket by Terraform</sub></td>
     <td><img src="docs/images/terraform/15-gallery-via-cloudfront.png" alt="Gallery via CloudFront"><br><sub>Application served through CloudFront</sub></td>
   </tr>
+  <tr>
+    <td><img src="docs/images/terraform/19-cloudwatch-alarms-list.png" alt="CloudWatch alarms"><br><sub>CloudWatch alarms with SNS actions</sub></td>
+    <td><img src="docs/images/terraform/23-new-recipe-email.png" alt="New recipe email"><br><sub>Email sent for each new recipe</sub></td>
+  </tr>
 </table>
 
-Highlights: the IAM role is scoped to **one table and two actions** (the console version used a full-access managed policy); the API uses a Lambda **proxy integration** with a CORS `OPTIONS` mock and a **redeployment trigger**; the frontend sits in a **private S3 bucket** that only the CloudFront distribution can read (Origin Access Control); and the API URL is **injected into the site at deploy time** with `templatefile`. Full details, design decisions and usage instructions are in the [**Terraform README**](terraform/README.md).
+Highlights: the IAM role is scoped to **one table and two actions** (the console version used a full-access managed policy); the API uses a Lambda **proxy integration** with a CORS `OPTIONS` mock and a **redeployment trigger**; the frontend sits in a **private S3 bucket** that only the CloudFront distribution can read (Origin Access Control); the API URL is **injected into the site at deploy time** with `templatefile`; **seven CloudWatch alarms** and a dashboard report to an SNS alerts topic (including recovery notices); and every new recipe triggers an **event-driven email** through DynamoDB Streams, a dedicated Lambda with its own least-privilege role, and SNS. Full details, design decisions and usage instructions are in the [**Terraform README**](terraform/README.md).
 
 ---
 
@@ -237,10 +241,11 @@ Highlights: the IAM role is scoped to **one table and two actions** (the console
 │   └── images/
 ├── backend/
 │   ├── AddRecipe.py        # Lambda: POST → DynamoDB   (table name from TABLE_NAME)
-│   └── GetRecipe.py        # Lambda: GET  ← DynamoDB   (table name from TABLE_NAME)
+│   ├── GetRecipe.py        # Lambda: GET  ← DynamoDB   (table name from TABLE_NAME)
+│   └── NotifyRecipe.py     # Lambda: DynamoDB stream → SNS (new-recipe email)
 ├── terraform/              # Infrastructure as Code (see terraform/README.md)
 │   ├── bootstrap/          # one-time remote-state bucket
-│   └── *.tf                # dynamodb, iam, lambda, api_gateway, frontend, outputs, ...
+│   └── *.tf                # dynamodb, iam, lambda, api_gateway, frontend, monitoring, outputs, ...
 └── docs/images/            # architecture, config tables, console shots, Terraform evidence, results
 ```
 

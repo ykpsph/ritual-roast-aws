@@ -50,3 +50,49 @@ resource "aws_iam_role_policy" "lambda_dynamodb_access" {
     ]
   })
 }
+
+resource "aws_iam_role" "notify_lambda_exec" {
+  name = "${local.name_prefix}-notify-lambda-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action = "sts:AssumeRole"
+      Effect = "Allow"
+      Principal = {
+        Service = "lambda.amazonaws.com"
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "notify_lambda_logs" {
+  role       = aws_iam_role.notify_lambda_exec.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+}
+
+resource "aws_iam_role_policy" "notify_lambda_permissions" {
+  name = "${local.name_prefix}-notify-lambda-policy"
+  role = aws_iam_role.notify_lambda_exec.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "dynamodb:GetRecords",
+          "dynamodb:GetShardIterator",
+          "dynamodb:DescribeStream",
+          "dynamodb:ListStreams"
+        ]
+        Resource = aws_dynamodb_table.recipes.stream_arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = "sns:Publish"
+        Resource = aws_sns_topic.submissions.arn
+      }
+    ]
+  })
+}
