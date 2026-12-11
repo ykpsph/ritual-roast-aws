@@ -165,3 +165,8 @@ Part of the exercise was estimating what this architecture would cost to run, us
 ## 8. Clean-up
 
 To avoid charges, delete in reverse order: Auto Scaling Group → launch template → load balancer and target group → RDS instance and subnet group → secret → NAT Gateway and Elastic IP → S3 bucket → IAM role → VPC.
+
+
+## 9. Terraform
+- Wrote terraform for 01-three-ec2
+![accessed-successfully](image.png)

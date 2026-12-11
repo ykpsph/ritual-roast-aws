@@ -9,14 +9,20 @@ def get_mysql_database_secrets():
     session = boto3.Session()
     client = session.client(service_name="secretsmanager", region_name="eu-west-2")
 
-    get_secret_value_response = client.get_secret_value(SecretId="ritualroastdb-secret")
+    get_secret_value_response = client.get_secret_value(SecretId=os.environ["SECRET_ARN"])
     SecretString = json.loads(get_secret_value_response["SecretString"])
 
-    DESTINATION_DB_HOST = SecretString["host"]
+    # DESTINATION_DB_HOST = SecretString["host"]
+    # DESTINATION_DB_USERNAME = SecretString["username"]
+    # DESTINATION_DB_PASSWORD = SecretString["password"]
+    # DESTINATION_DATABASE = SecretString["dbname"]
+    # DESTINATION_DB_PORT = SecretString["port"]
+
+    DESTINATION_DB_HOST = os.environ["DB_HOST"]
     DESTINATION_DB_USERNAME = SecretString["username"]
     DESTINATION_DB_PASSWORD = SecretString["password"]
-    DESTINATION_DATABASE = SecretString["dbname"]
-    DESTINATION_DB_PORT = SecretString["port"]
+    DESTINATION_DATABASE = os.environ.get("DB_NAME", "ritual_roast")
+    DESTINATION_DB_PORT = int(os.environ.get("DB_PORT", 3306))
 
     return [DESTINATION_DB_HOST, DESTINATION_DB_USERNAME, DESTINATION_DB_PASSWORD, DESTINATION_DATABASE, DESTINATION_DB_PORT]
 

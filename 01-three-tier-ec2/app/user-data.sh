@@ -27,7 +27,7 @@ fi
 # Pull application code from S3
 mkdir -p /home/ec2-user/myflaskapp
 echo "Pulling application code from S3..."
-aws s3 sync s3://rr-1-source-code  /home/ec2-user/myflaskapp --region eu-west-2  # Ensure correct region
+aws s3 sync s3://${s3_bucket_name}  /home/ec2-user/myflaskapp --region eu-west-2  # Ensure correct region
 cd /home/ec2-user/myflaskapp
 
 # Verify that files were downloaded
@@ -44,6 +44,11 @@ fi
 # Install dependencies
 pip3 install --upgrade pip  # Ensure pip is up to date
 pip3 install -r requirements.txt
+
+export SECRET_ARN="${secret_arn}"
+export DB_HOST="${db_host}"
+export DB_NAME="${db_name}"
+export AWS_REGION="${aws_region}"
 
 # Run Flask application (Use nohup to prevent it from stopping)
 nohup python3 ritual-roast.py > /var/log/flask-app.log 2>&1 &
